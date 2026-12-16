@@ -25,6 +25,7 @@ import org.apache.activemq.openwire.BooleanStream;
 import org.apache.activemq.openwire.DataStreamMarshaller;
 import org.apache.activemq.openwire.OpenWireFormat;
 import org.apache.activemq.util.ByteSequence;
+import org.apache.activemq.util.IOExceptionSupport;
 
 public abstract class BaseDataStreamMarshaller implements DataStreamMarshaller {
 
@@ -236,6 +237,53 @@ public abstract class BaseDataStreamMarshaller implements DataStreamMarshaller {
         }
     }
 
+    private static final java.lang.reflect.Method OPENWIRE_UTIL_VALIDATE_BUFFER_SIZE = lookupValidateBufferSize();
+
+    private static java.lang.reflect.Method lookupValidateBufferSize() {
+        try {
+            Class<?> util = Class.forName("org.apache.activemq.openwire.OpenWireUtil", false, OpenWireFormat.class.getClassLoader());
+            java.lang.reflect.Method method = util.getMethod("validateBufferSize", OpenWireFormat.class, int.class);
+            if (java.lang.reflect.Modifier.isStatic(method.getModifiers())) {
+                return method;
+            }
+        } catch (ClassNotFoundException e) {
+            // public activemq-client without OpenWireUtil.validateBufferSize
+        } catch (NoSuchMethodException e) {
+        } catch (LinkageError e) {
+        } catch (SecurityException e) {
+        }
+        return null;
+    }
+
+    private static void validateBufferSize(OpenWireFormat wireFormat, int size) throws IOException {
+        if (size < 0) {
+            throw new IOException("Invalid negative buffer size: " + size);
+        }
+        if (OPENWIRE_UTIL_VALIDATE_BUFFER_SIZE != null) {
+            try {
+                OPENWIRE_UTIL_VALIDATE_BUFFER_SIZE.invoke(null, wireFormat, size);
+                return;
+            } catch (java.lang.reflect.InvocationTargetException e) {
+                Throwable cause = e.getCause();
+                if (cause instanceof IOException) {
+                    throw (IOException) cause;
+                }
+                if (cause instanceof RuntimeException) {
+                    throw (RuntimeException) cause;
+                }
+                if (cause instanceof Error) {
+                    throw (Error) cause;
+                }
+                throw IOExceptionSupport.create(cause);
+            } catch (IllegalAccessException e) {
+                // fall back to the max frame size check below
+            }
+        }
+        if (wireFormat != null && size > wireFormat.getMaxFrameSize()) {
+            throw IOExceptionSupport.createFrameSizeException(size, wireFormat.getMaxFrameSize());
+        }
+    }
+
     private Throwable createThrowable(String className, String message) {
         try {
             Class clazz = Class.forName(className, false, BaseDataStreamMarshaller.class.getClassLoader());
@@ -421,9 +469,14 @@ public abstract class BaseDataStreamMarshaller implements DataStreamMarshaller {
     }
 
     protected byte[] tightUnmarshalByteArray(DataInput dataIn, BooleanStream bs) throws IOException {
+        return tightUnmarshalByteArray(null, dataIn, bs);
+    }
+
+    protected byte[] tightUnmarshalByteArray(OpenWireFormat wireFormat, DataInput dataIn, BooleanStream bs) throws IOException {
         byte rc[] = null;
         if (bs.readBoolean()) {
             int size = dataIn.readInt();
+            validateBufferSize(wireFormat, size);
             rc = new byte[size];
             dataIn.readFully(rc);
         }
@@ -448,9 +501,14 @@ public abstract class BaseDataStreamMarshaller implements DataStreamMarshaller {
     }
 
     protected ByteSequence tightUnmarshalByteSequence(DataInput dataIn, BooleanStream bs) throws IOException {
+        return tightUnmarshalByteSequence(null, dataIn, bs);
+    }
+
+    protected ByteSequence tightUnmarshalByteSequence(OpenWireFormat wireFormat, DataInput dataIn, BooleanStream bs) throws IOException {
         ByteSequence rc = null;
         if (bs.readBoolean()) {
             int size = dataIn.readInt();
+            validateBufferSize(wireFormat, size);
             byte[] t = new byte[size];
             dataIn.readFully(t);
             return new ByteSequence(t, 0, size);
@@ -628,9 +686,14 @@ public abstract class BaseDataStreamMarshaller implements DataStreamMarshaller {
     }
 
     protected byte[] looseUnmarshalByteArray(DataInput dataIn) throws IOException {
+        return looseUnmarshalByteArray(null, dataIn);
+    }
+
+    protected byte[] looseUnmarshalByteArray(OpenWireFormat wireFormat, DataInput dataIn) throws IOException {
         byte rc[] = null;
         if (dataIn.readBoolean()) {
             int size = dataIn.readInt();
+            validateBufferSize(wireFormat, size);
             rc = new byte[size];
             dataIn.readFully(rc);
         }
@@ -647,9 +710,14 @@ public abstract class BaseDataStreamMarshaller implements DataStreamMarshaller {
     }
 
     protected ByteSequence looseUnmarshalByteSequence(DataInput dataIn) throws IOException {
+        return looseUnmarshalByteSequence(null, dataIn);
+    }
+
+    protected ByteSequence looseUnmarshalByteSequence(OpenWireFormat wireFormat, DataInput dataIn) throws IOException {
         ByteSequence rc = null;
         if (dataIn.readBoolean()) {
             int size = dataIn.readInt();
+            validateBufferSize(wireFormat, size);
             byte[] t = new byte[size];
             dataIn.readFully(t);
             rc = new ByteSequence(t, 0, size);
